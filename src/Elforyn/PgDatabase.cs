@@ -12,6 +12,7 @@ public partial class PgDatabase<TDbContext> :
     Action<NpgsqlDbContextOptionsBuilder>? npgsqlOptionsBuilder;
     bool readOnly;
     Action<bool>? released;
+    bool disposed;
 
     internal PgDatabase(
         PgInstance<TDbContext> instance,
@@ -130,6 +131,15 @@ public partial class PgDatabase<TDbContext> :
 
     public async ValueTask DisposeAsync()
     {
+        // Npgsql uses the same NpgsqlTransaction again for the next test that gets the connection from the
+        // connection pool. So disposing it a second time would end the transaction of that test.
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+
         // Assumed until it is known that nothing was, so an exception can not hide it
         var committed = true;
         try
@@ -163,11 +173,8 @@ public partial class PgDatabase<TDbContext> :
         {
             await Connection.DisposeAsync();
 
-            // Last, since another test can lease the database as soon as it is released.
-            // Cleared, so disposing twice does not release it twice.
-            var action = released;
-            released = null;
-            action?.Invoke(committed);
+            // Last, since another test can lease the database as soon as it is released
+            released?.Invoke(committed);
         }
     }
 

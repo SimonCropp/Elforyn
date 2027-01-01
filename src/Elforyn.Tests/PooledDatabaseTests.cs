@@ -93,6 +93,30 @@ public class PooledDatabaseTests :
         await instance.Cleanup();
     }
 
+    // Npgsql uses the same object for the transaction of both tests
+    [Fact]
+    public async Task DisposingAgainDoesNotEndNextTransaction()
+    {
+        ElforynSettings.PoolSize = 1;
+        var instance = InstanceFixture.Create("PooledDisposedAgain");
+        var first = await Lease(instance);
+        await first.DisposeAsync();
+
+        await using (var second = await Lease(instance))
+        {
+            Assert.Same(first.Transaction, second.Transaction);
+            await second.AddData(new TestEntity {Name = "one"});
+
+            await first.DisposeAsync();
+            await first.Delete();
+
+            await second.AddData(new TestEntity {Name = "two"});
+            Assert.Equal(2, await second.Count<TestEntity>());
+        }
+
+        await instance.Cleanup();
+    }
+
     // Once the test has ended the transaction, a write would be seen by the next test
     [Fact]
     public async Task WriteAfterTransactionThrows()
