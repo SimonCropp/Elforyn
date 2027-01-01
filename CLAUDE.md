@@ -30,7 +30,7 @@ dotnet test src/Elforyn.Tests --filter "FullyQualifiedName~TestMethodName"
 
 ### Test Framework Adapters
 
-Each adapter (`Elforyn.NUnit`, `Elforyn.Xunit.V3`, `Elforyn.MSTest`, `Elforyn.TUnit`) provides a `PgTestBase<TDbContext>` base class with lifecycle management, AAA phase enforcement (`ArrangeData`/`ActData`/`AssertData`), and `[SharedDb]`/`[SharedDbWithTransaction]` attributes.
+Each adapter (`Elforyn.NUnit`, `Elforyn.Xunit.V3`, `Elforyn.MSTest`, `Elforyn.TUnit`) provides a `PgTestBase<TDbContext>` base class with lifecycle management, AAA phase enforcement (`ArrangeData`/`ActData`/`AssertData`), and `[SharedDb]`/`[PooledDb]`/`[NewDb]`/`[NoDb]` attributes (resolved by `DbAttributeReader`: method, then class, then assembly).
 
 **Shared code pattern:** Common files live in `Elforyn.MSTest/` and are file-linked into NUnit, xUnit v3, and TUnit projects via `<Compile Include="..\Elforyn.MSTest\..." Link="..." />`. Only `PgTestBase.cs` differs per framework.
 

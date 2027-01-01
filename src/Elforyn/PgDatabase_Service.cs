@@ -26,9 +26,23 @@ public partial class PgDatabase<TDbContext> :
 
     public IServiceScope CreateScope()
     {
+        // What a test writes in a transaction can only be seen through the connection that has the transaction
+        if (Transaction is not null)
+        {
+            return new ServiceScope(NewDbContext(), Connection, ownsConnection: false);
+        }
+
         var connection = new NpgsqlConnection(ConnectionString);
-        connection.Open();
-        return new ServiceScope(NewDbContext(), connection);
+        try
+        {
+            connection.Open();
+            return new ServiceScope(NewDbContext(connection, null), connection, ownsConnection: true);
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     public AsyncServiceScope CreateAsyncScope() =>

@@ -78,6 +78,15 @@ public class Tests :
         });
 
     [TestMethod]
+    [DataRow("case")]
+    public Task NameWithParams(string caseName) =>
+        Verify(new
+        {
+            Database.Name,
+            Database.Connection.DataSource
+        });
+
+    [TestMethod]
     public Task ThrowForRedundantIgnoreQueryFilters() =>
         ThrowsTask(
                 () =>

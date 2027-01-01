@@ -10,8 +10,10 @@
     <Compile Include="..\Elforyn.MSTest\CombinationCallbackSetup.cs" Link="CombinationCallbackSetup.cs" />
     <Compile Include="..\Elforyn.MSTest\ILocalDbTestBase.cs" Link="ILocalDbTestBase.cs" />
     <Compile Include="..\Elforyn.MSTest\Phase.cs" Link="Phase.cs" />
+    <Compile Include="..\Elforyn.MSTest\NewDbAttribute.cs" Link="NewDbAttribute.cs" />
+    <Compile Include="..\Elforyn.MSTest\NoDbAttribute.cs" Link="NoDbAttribute.cs" />
+    <Compile Include="..\Elforyn.MSTest\PooledDbAttribute.cs" Link="PooledDbAttribute.cs" />
     <Compile Include="..\Elforyn.MSTest\SharedDbAttribute.cs" Link="SharedDbAttribute.cs" />
-    <Compile Include="..\Elforyn.MSTest\SharedDbWithTransactionAttribute.cs" Link="SharedDbWithTransactionAttribute.cs" />
     <Compile Include="..\Elforyn.MSTest\QueryableSettingsTask\QueryableSettingsTask.cs" Link="QueryableSettingsTask\QueryableSettingsTask.cs" />
     <Compile Include="..\Elforyn.MSTest\QueryableSettingsTask\NestedQueryableSettingsTask.cs" Link="QueryableSettingsTask\NestedQueryableSettingsTask.cs" />
     <PackageReference Include="Verify.EntityFramework" />

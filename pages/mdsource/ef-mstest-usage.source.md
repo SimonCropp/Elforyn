@@ -74,6 +74,18 @@ include: shared-db
 snippet: SharedDbTestsMSTest
 
 
+## PooledDb
+
+include: pooled-db
+
+snippet: PooledDbTestsMSTest
+
+
+## NoDb
+
+include: no-db
+
+
 ## Parallel Execution
 
 To run tests in parallel, configure parallelism at the assembly level:

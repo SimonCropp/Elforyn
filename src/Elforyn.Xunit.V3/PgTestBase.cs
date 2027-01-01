@@ -11,7 +11,8 @@ public abstract partial class PgTestBase<T> :
     T arrangeData = null!;
 
     bool isSharedDb;
-    bool isSharedDbWithTransaction;
+    bool isPooledDb;
+    bool isNoDb;
 
     public static void Initialize(
         string connectionString,
@@ -43,17 +44,20 @@ public abstract partial class PgTestBase<T> :
         }
 
         var methodInfo = GetCurrentMethodInfo();
-        isSharedDbWithTransaction = methodInfo.GetCustomAttribute<SharedDbWithTransactionAttribute>() != null;
-        var hasSharedDbAttribute = methodInfo.GetCustomAttribute<SharedDbAttribute>() != null;
-
-        if (isSharedDbWithTransaction && hasSharedDbAttribute)
-        {
-            throw new("[SharedDb] and [SharedDbWithTransaction] are mutually exclusive. Use only one on a test method.");
-        }
-
-        isSharedDb = isSharedDbWithTransaction || hasSharedDbAttribute;
+        var mode = DbAttributeReader.Read<SharedDbAttribute, PooledDbAttribute, NewDbAttribute, NoDbAttribute>(methodInfo, GetType());
+        isSharedDb = mode == DbMode.Shared;
+        isPooledDb = mode == DbMode.Pooled;
+        isNoDb = mode == DbMode.None;
 
         QueryFilter.Enable();
+        if (isNoDb)
+        {
+            // ActData is what resumes recording, and a [NoDb] test has none,
+            // so resume here to still record other activity such as sent messages
+            Recording.Resume();
+            return;
+        }
+
         await Reset();
     }
 
@@ -65,38 +69,55 @@ public abstract partial class PgTestBase<T> :
             .First(_ => _.Name == testMethodName && !_.IsGenericMethod);
     }
 
+    // Called before each combination. A [NoDb] test has nothing to reset, and can still use combinations.
+    Task ILocalDbTestBase.Reset()
+    {
+        if (isNoDb)
+        {
+            return Task.CompletedTask;
+        }
+
+        return Reset();
+    }
+
     public async Task Reset()
     {
+        ThrowIfNoDb();
         phase = Phase.Arrange;
         var type = GetType().FullName!;
         var member = GetMemberName();
         // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
         if(Database != null)
         {
-            if (isSharedDb)
+            if (isSharedDb || isPooledDb)
             {
                 await Database.DisposeAsync();
             }
             else
             {
                 await Database.Delete();
-                await Database.DisposeAsync();
             }
         }
 
-        Database = isSharedDb
-            ? await pgInstance.BuildShared(useTransaction: isSharedDbWithTransaction)
-            : await pgInstance.Build(type, null, member);
+        if (isPooledDb)
+        {
+            Database = await pgInstance.BuildPooled();
+        }
+        else if (isSharedDb)
+        {
+            Database = await pgInstance.BuildShared();
+        }
+        else
+        {
+            // Not the overload that takes a file path, since that removes what follows the last dot,
+            // which in the full name of a type is the class
+            Database = await pgInstance.Build($"{type}_{member}");
+        }
 
         Database.NoTrackingContext.DisableRecording();
         arrangeData = Database.Context;
         arrangeData.DisableRecording();
         actData = Database.NewDbContext();
-
-        if (isSharedDbWithTransaction)
-        {
-            await actData.Database.UseTransactionAsync(Database.Transaction);
-        }
     }
 
     public static async Task Shutdown()
@@ -136,10 +157,25 @@ public abstract partial class PgTestBase<T> :
 
     public PgDatabase<T> Database { get; private set; } = null!;
 
+    void ThrowIfNoDb()
+    {
+        if (isNoDb)
+        {
+            throw new("The test is marked [NoDb], so it has no database. Remove [NoDb] to use ActData, AssertData, or Reset.");
+        }
+    }
+
     public virtual T ArrangeData
     {
         get
         {
+            // Code under test often takes a context it never uses in a [NoDb] test,
+            // so return null rather than throw
+            if (isNoDb)
+            {
+                return null!;
+            }
+
             if (phase == Phase.Act)
             {
                 throw new("Phase has already moved to Act. Check for a ActData usage in the preceding code.");
@@ -158,6 +194,7 @@ public abstract partial class PgTestBase<T> :
     {
         get
         {
+            ThrowIfNoDb();
             if (phase == Phase.Act)
             {
                 return actData;
@@ -179,6 +216,7 @@ public abstract partial class PgTestBase<T> :
     {
         get
         {
+            ThrowIfNoDb();
             if (phase == Phase.Assert)
             {
                 return Database.NoTrackingContext;
@@ -256,7 +294,7 @@ public abstract partial class PgTestBase<T> :
 
         if (Database != null)
         {
-            if (!isSharedDb && BuildServerDetector.Detected)
+            if (!isSharedDb && !isPooledDb && BuildServerDetector.Detected)
             {
                 ElforynLogging.LogIfVerbose($"Purging {Database.Name}");
                 await Database.Delete();

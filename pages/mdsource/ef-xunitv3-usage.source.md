@@ -74,6 +74,18 @@ include: shared-db
 snippet: SharedDbTestsXunitV3
 
 
+## PooledDb
+
+include: pooled-db
+
+snippet: PooledDbTestsXunitV3
+
+
+## NoDb
+
+include: no-db
+
+
 ## Parallel Execution
 
 To run tests in parallel, configure parallelism at the assembly level:

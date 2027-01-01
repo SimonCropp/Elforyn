@@ -1,8 +1,9 @@
-class Wrapper : IDisposable
+partial class Wrapper : IDisposable
 {
     string connectionString;
     string templateName;
     string sharedDbName;
+    string cloneComment;
     Func<NpgsqlConnection, Task>? callback;
     SemaphoreSlim semaphoreSlim = new(1, 1);
     SemaphoreSlim sharedLock = new(1, 1);
@@ -19,6 +20,7 @@ class Wrapper : IDisposable
         var lowerName = name.ToLowerInvariant();
         templateName = TruncateIdentifier($"elforyn_{lowerName}");
         sharedDbName = $"shared_{lowerName}";
+        cloneComment = $"Elforyn clone of {templateName}";
         this.callback = callback;
     }
 
@@ -30,13 +32,14 @@ class Wrapper : IDisposable
             throw new("The database name 'template' is reserved.");
         }
 
-        var dbName = TruncateIdentifier($"{templateName}_{name}".ToLowerInvariant());
+        var dbName = BuildDbName(name);
 
         await startupTask;
 
         await using (var masterConnection = await OpenMasterConnection())
         {
-            await masterConnection.ExecuteCommandAsync($"""DROP DATABASE IF EXISTS "{dbName}" WITH (FORCE); CREATE DATABASE "{dbName}" TEMPLATE "{templateName}" """);
+            // The comment is how DeleteInstance finds the databases that belong to this template
+            await masterConnection.ExecuteCommandAsync($"""DROP DATABASE IF EXISTS "{dbName}" WITH (FORCE); CREATE DATABASE "{dbName}" TEMPLATE "{templateName}"; COMMENT ON DATABASE "{dbName}" IS '{cloneComment.Replace("'", "''")}'""");
         }
 
         var dbConnectionString = ElforynSettings.BuildConnectionString(connectionString, dbName);
@@ -55,11 +58,10 @@ class Wrapper : IDisposable
 
     public Task AwaitStart() => startupTask;
 
-    public async Task<NpgsqlConnection> OpenExistingDatabase(string name)
+    public async Task<NpgsqlConnection> OpenExistingDatabase(string name, bool readOnly = false, bool pool = false)
     {
         await startupTask;
-        var dbName = TruncateIdentifier($"{templateName}_{name}".ToLowerInvariant());
-        var dbConnectionString = ElforynSettings.BuildConnectionString(connectionString, dbName);
+        var dbConnectionString = ElforynSettings.BuildConnectionString(connectionString, BuildDbName(name), readOnly, pool);
         var connection = new NpgsqlConnection(dbConnectionString);
         await connection.OpenAsync();
         return connection;
@@ -73,13 +75,12 @@ class Wrapper : IDisposable
         {
             if (!sharedCreated)
             {
-                var initConnection = await CreateDatabaseFromTemplate(sharedDbName);
+                await using var initConnection = await CreateDatabaseFromTemplate(sharedDbName);
                 if (initialize != null)
                 {
                     await initialize(initConnection);
                 }
 
-                await initConnection.DisposeAsync();
                 sharedCreated = true;
             }
         }
@@ -88,7 +89,7 @@ class Wrapper : IDisposable
             sharedLock.Release();
         }
 
-        return await OpenExistingDatabase(sharedDbName);
+        return await OpenExistingDatabase(sharedDbName, readOnly: true);
     }
 
     void InnerStart(DateTime timestamp, Func<NpgsqlConnection, Task> buildTemplate) =>
@@ -103,6 +104,22 @@ class Wrapper : IDisposable
 
         ElforynLogging.LogIfVerbose($"ServerVersion: {masterConnection.ServerVersion}");
 
+        await LockTemplate(masterConnection);
+        try
+        {
+            await EnsureTemplate(masterConnection, timestamp, buildTemplate);
+        }
+        finally
+        {
+            await UnlockTemplate(masterConnection);
+        }
+    }
+
+    async Task EnsureTemplate(
+        NpgsqlConnection masterConnection,
+        DateTime timestamp,
+        Func<NpgsqlConnection, Task> buildTemplate)
+    {
         // Check if template database exists
         var templateExists = await DatabaseExists(masterConnection, templateName);
 
@@ -158,6 +175,38 @@ class Wrapper : IDisposable
         await masterConnection.ExecuteCommandAsync($"""ALTER DATABASE "{templateName}" WITH ALLOW_CONNECTIONS false IS_TEMPLATE true""");
     }
 
+    // Several processes can start against the same template: a test run with --report-trx starts the
+    // test executable twice, and the same tests can be run from the command line and an IDE at once.
+    // An advisory lock lets the first build the template, and the rest wait and then use it.
+    // If a process dies, the server closes its connection, which releases the lock.
+    async Task LockTemplate(NpgsqlConnection masterConnection)
+    {
+        await using var command = masterConnection.CreateCommand();
+        command.CommandText = "SELECT pg_advisory_lock(@key)";
+        command.Parameters.AddWithValue("key", TemplateLockKey());
+        // The process holding the lock can take as long as it needs to build the template
+        command.CommandTimeout = 0;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    // Closing the connection is not enough, since ConnectionBuilder can turn on connection pooling
+    async Task UnlockTemplate(NpgsqlConnection masterConnection)
+    {
+        // A broken connection has already released the lock. Unlocking would hide the original exception.
+        if (masterConnection.State != System.Data.ConnectionState.Open)
+        {
+            return;
+        }
+
+        await using var command = masterConnection.CreateCommand();
+        command.CommandText = "SELECT pg_advisory_unlock(@key)";
+        command.Parameters.AddWithValue("key", TemplateLockKey());
+        await command.ExecuteNonQueryAsync();
+    }
+
+    long TemplateLockKey() =>
+        BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes(templateName)));
+
     static async Task<bool> DatabaseExists(NpgsqlConnection connection, string dbName)
     {
         await using var cmd = connection.CreateCommand();
@@ -192,7 +241,7 @@ class Wrapper : IDisposable
     [Time("dbName: '{dbName}'")]
     public async Task DeleteDatabase(string dbName)
     {
-        var fullName = TruncateIdentifier($"{templateName}_{dbName}".ToLowerInvariant());
+        var fullName = BuildDbName(dbName);
         await using var connection = await OpenMasterConnection();
         await connection.ExecuteCommandAsync($"""DROP DATABASE IF EXISTS "{fullName}" WITH (FORCE)""");
     }
@@ -200,9 +249,45 @@ class Wrapper : IDisposable
     [Time]
     public async Task DeleteInstance()
     {
+        // Otherwise a template or pool that is still being built would be left behind.
+        // If the start failed there can still be databases from an earlier run to drop.
+        await startupTask.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await WaitForPoolFill();
+
         await using var connection = await OpenMasterConnection();
-        await DropTemplateDatabase(connection);
+        await LockTemplate(connection);
+        try
+        {
+            foreach (var clone in await GetClones(connection))
+            {
+                await connection.ExecuteCommandAsync($"""DROP DATABASE IF EXISTS "{clone}" WITH (FORCE)""");
+            }
+
+            await DropTemplateDatabase(connection);
+        }
+        finally
+        {
+            await UnlockTemplate(connection);
+        }
+
         Dispose();
+    }
+
+    // Includes those from earlier runs. Matching on the name would not be enough to tell them from
+    // another instance, since the name of one template can start with the name of another.
+    async Task<List<string>> GetClones(NpgsqlConnection connection)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT datname FROM pg_database WHERE pg_catalog.shobj_description(oid, 'pg_database') = @comment";
+        command.Parameters.AddWithValue("comment", cloneComment);
+        await using var reader = await command.ExecuteReaderAsync();
+        var names = new List<string>();
+        while (await reader.ReadAsync())
+        {
+            names.Add(reader.GetString(0));
+        }
+
+        return names;
     }
 
     async Task DropTemplateDatabase(NpgsqlConnection connection)
@@ -229,16 +314,28 @@ class Wrapper : IDisposable
         return result is true;
     }
 
+    string BuildDbName(string name) =>
+        TruncateIdentifier($"{templateName}_{name}".ToLowerInvariant());
+
+    // PostgreSQL limits an identifier to 63 bytes, and cuts off the rest
     static string TruncateIdentifier(string name)
     {
         const int maxIdentifierLength = 63;
-        if (name.Length <= maxIdentifierLength)
+        var bytes = Encoding.UTF8.GetBytes(name);
+        if (bytes.Length <= maxIdentifierLength)
         {
             return name;
         }
 
-        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..8];
-        return $"{name[..(maxIdentifierLength - 9)]}_{hash}";
+        var length = maxIdentifierLength - 9;
+        // Step back to the start of a character, so as not to keep part of one
+        while ((bytes[length] & 0b1100_0000) == 0b1000_0000)
+        {
+            length--;
+        }
+
+        var hash = Convert.ToHexStringLower(SHA256.HashData(bytes))[..8];
+        return $"{Encoding.UTF8.GetString(bytes, 0, length)}_{hash}";
     }
 
     public void Dispose() => semaphoreSlim.Dispose();

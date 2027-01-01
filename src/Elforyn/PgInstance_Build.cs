@@ -20,30 +20,11 @@ public partial class PgInstance<TDbContext>
         return Build(dbName, data);
     }
 
-    public async Task<TDbContext> BuildContext(
-        IEnumerable<object>? data,
-        [CallerFilePath] string testFile = "",
-        string? databaseSuffix = null,
-        [CallerMemberName] string memberName = "")
-    {
-        await using var build = await Build(data, testFile, databaseSuffix, memberName);
-        return build.NewConnectionOwnedDbContext();
-    }
-
     public Task<PgDatabase<TDbContext>> Build(
         [CallerFilePath] string testFile = "",
         string? databaseSuffix = null,
         [CallerMemberName] string memberName = "") =>
         Build(null, testFile, databaseSuffix, memberName);
-
-    public async Task<TDbContext> BuildContext(
-        [CallerFilePath] string testFile = "",
-        string? databaseSuffix = null,
-        [CallerMemberName] string memberName = "")
-    {
-        await using var build = await Build(testFile, databaseSuffix, memberName);
-        return build.NewConnectionOwnedDbContext();
-    }
 
     public async Task<PgDatabase<TDbContext>> Build(
         string dbName,
@@ -64,20 +45,6 @@ public partial class PgInstance<TDbContext>
         return database;
     }
 
-    public async Task<TDbContext> BuildContext(
-        string dbName,
-        IEnumerable<object>? data)
-    {
-        await using var build = await Build(dbName, data);
-        return build.NewConnectionOwnedDbContext();
-    }
-
     public Task<PgDatabase<TDbContext>> Build(string dbName) =>
         Build(dbName, (IEnumerable<object>?) null);
-
-    public async Task<TDbContext> BuildContext(string dbName)
-    {
-        await using var build = await Build(dbName, (IEnumerable<object>?) null);
-        return build.NewConnectionOwnedDbContext();
-    }
 }

@@ -1,18 +1,24 @@
-class ServiceScope(DbContext context, NpgsqlConnection connection) :
+class ServiceScope(DbContext context, NpgsqlConnection connection, bool ownsConnection) :
     IServiceScope,
     IServiceProvider,
     IAsyncDisposable
 {
     public void Dispose()
     {
-        connection.Dispose();
         context.Dispose();
+        if (ownsConnection)
+        {
+            connection.Dispose();
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
-        await connection.DisposeAsync();
         await context.DisposeAsync();
+        if (ownsConnection)
+        {
+            await connection.DisposeAsync();
+        }
     }
 
     public IServiceProvider ServiceProvider => this;

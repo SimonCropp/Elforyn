@@ -80,11 +80,20 @@ snippet: PgSnippetTests
 
 snippet: PgSharedDatabase
 
-Pass `useTransaction: true` to get an auto-rolling-back transaction, allowing writes without affecting other tests.
+The database is read-only, which is enforced by PostgreSQL, so a test can not affect the others.
 
-Note: `useTransaction: true` means that on test failure the resulting database cannot be inspected (since the transaction is rolled back). A workaround when debugging a failure is to temporarily remove `useTransaction: true`.
+Pass `useTransaction: true` to allow writes, in a transaction that is rolled back when the `PgDatabase` is disposed. Tests that run at the same time can then block each other, since they share one database. Prefer `BuildPooled`, which gives each its own.
 
-snippet: PgSharedDatabase_WithTransaction
+
+## Pooled Database
+
+`BuildPooled` leases a database from a pool that is built once from the template. Writes are in a transaction that is rolled back when the `PgDatabase` is disposed, which also returns the database to the pool. This is useful for tests that write, but do not need their changes to be committed.
+
+snippet: PgPooledDatabase
+
+The size of the pool is `ElforynSettings.PoolSize`, which defaults to the `Elforyn_PoolSize` environment variable, or `Environment.ProcessorCount`. When every database is leased, `BuildPooled` waits for one to be returned.
+
+Note: on test failure the resulting database cannot be inspected (since the transaction is rolled back). A workaround when debugging a failure is to temporarily use `Build`.
 
 
 ### EntityFramework DefaultOptionsBuilder

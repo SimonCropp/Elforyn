@@ -617,16 +617,15 @@ public async Task VerifyEntity_Queryable()
 
 Mark test methods with `[SharedDb]` to share a single database across all query-only tests. Instead of cloning the template for each test, a shared database is created once and reused. This eliminates per-test DB creation overhead for tests that only read data.<!-- include: shared-db. path: /pages/mdsource/shared-db.include.md -->
 
-Use `[SharedDbWithTransaction]` instead when tests need to write data. Each test runs inside an auto-rolling-back transaction, ensuring test isolation while still sharing the database instance.
+`[SharedDb]` can also be applied to a test class, or to the assembly with `[assembly: SharedDb]`. The nearest attribute wins: a method attribute overrides a class attribute, which overrides an assembly attribute. Mark a test method or class with `[NewDb]` to opt it out and create a database per test. Applying more than one of `[PooledDb]`, `[SharedDb]`, `[NewDb]` and `[NoDb]` to the same method, class, or assembly throws.
 
-Note: `[SharedDbWithTransaction]` means that on test failure the resulting database cannot be inspected (since the transaction is rolled back). A workaround when debugging a failure is to temporarily remove the attribute.
-
-Both attributes can be mixed in the same test fixture:<!-- endInclude -->
+The shared database is read-only, which is enforced by PostgreSQL. So any write throws, not only `SaveChanges`: `ExecuteUpdate`, `ExecuteDelete`, `ExecuteSqlRaw` and commands run directly on a connection are blocked too. Tests that need to write should use `[PooledDb]` instead.<!-- endInclude -->
 
 <!-- snippet: SharedDbTestsXunitV3 -->
 <a id='snippet-SharedDbTestsXunitV3'></a>
 ```cs
-public class SharedDbTests : PgTestBase<TheDbContext>
+public class SharedDbTests :
+    PgTestBase<TheDbContext>
 {
     [Fact]
     [SharedDb]
@@ -635,50 +634,111 @@ public class SharedDbTests : PgTestBase<TheDbContext>
         var count = await ActData.Companies.CountAsync();
         Assert.Equal(0, count);
     }
+}
+```
+<sup><a href='/src/Elforyn.Xunit.V3.Tests/SharedDbTests.cs#L1-L13' title='Snippet source file'>snippet source</a> | <a href='#snippet-SharedDbTestsXunitV3' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+
+## PooledDb
+
+Mark test methods with `[PooledDb]` to lease a database from a fixed pool instead of creating one per test. The pool is built once from the template. Each test leases a database for its duration and writes inside a transaction, which is rolled back at the end so the next test sees the template state again.<!-- include: pooled-db. path: /pages/mdsource/pooled-db.include.md -->
+
+`[PooledDb]` can also be applied to a test class, or to the assembly with `[assembly: PooledDb]`. The nearest attribute wins: a method attribute overrides a class attribute, which overrides an assembly attribute. Mark a test method or class with `[NewDb]` to opt it out and create a database per test. Applying more than one of `[PooledDb]`, `[SharedDb]`, `[NewDb]` and `[NoDb]` to the same method, class, or assembly throws.
+
+Pool size is `ElforynSettings.PoolSize`, configurable via the `Elforyn_PoolSize` environment variable and defaulting to `Environment.ProcessorCount`. It bounds how many pooled tests run concurrently, since a database is leased to one test at a time. Set it to `1` to serialise pooled tests onto a single database.
+
+Not suited to every test:
+
+ * Tests that need their changes committed, or that read or write through a second connection. Another connection can not see what the test has written, and is read-only.
+ * Tests that assert on generated keys. PostgreSQL does not roll back a sequence, so the values depend on which tests used the database before.
+ * Tests that assert on a timeline of changes. `now()` returns the time the transaction started, so it gives the same value for the whole test.
+ * Tests that continue after raw SQL has failed. PostgreSQL rejects every later command in the transaction. A failed `SaveChanges` is fine, since EF rolls back to a savepoint.
+ * On failure the database cannot be inspected, since the transaction is rolled back. When debugging, temporarily remove the attribute, or mark the test `[NewDb]` if the attribute is on its class or assembly.
+
+Those tests should be left to create a database per test, marked `[NewDb]` if `[PooledDb]` is applied to their class or assembly.<!-- endInclude -->
+
+<!-- snippet: PooledDbTestsXunitV3 -->
+<a id='snippet-PooledDbTestsXunitV3'></a>
+```cs
+public class PooledDbTests :
+    PgTestBase<TheDbContext>
+{
+    [Fact]
+    [PooledDb]
+    public async Task StartsFromTemplateState()
+    {
+        var count = await ActData.Companies.CountAsync();
+        Assert.Equal(0, count);
+    }
 
     [Fact]
-    [SharedDbWithTransaction]
+    [PooledDb]
     public async Task CanReadAndWrite()
     {
         ArrangeData.Companies.Add(
             new()
             {
                 Id = Guid.NewGuid(),
-                Name = "SharedDbWithTransaction Company"
+                Name = "PooledDb Company"
             });
         await ArrangeData.SaveChangesAsync();
 
         var entity = await ActData.Companies.SingleAsync();
-        Assert.Equal("SharedDbWithTransaction Company", entity.Name);
+        Assert.Equal("PooledDb Company", entity.Name);
     }
 
+    // The next four run concurrently and each writes a row. If the
+    // transaction were not rolled back on release, or two tests shared
+    // a lease, they would see each other's rows and the count would
+    // exceed one.
     [Fact]
-    [SharedDbWithTransaction]
-    public async Task DataIsRolledBack()
+    [PooledDb]
+    public Task IsolatedA() => AssertOnlyOwnRowVisible("A");
+
+    [Fact]
+    [PooledDb]
+    public Task IsolatedB() => AssertOnlyOwnRowVisible("B");
+
+    [Fact]
+    [PooledDb]
+    public Task IsolatedC() => AssertOnlyOwnRowVisible("C");
+
+    [Fact]
+    [PooledDb]
+    public Task IsolatedD() => AssertOnlyOwnRowVisible("D");
+
+    async Task AssertOnlyOwnRowVisible(string name)
     {
         ArrangeData.Companies.Add(
             new()
             {
                 Id = Guid.NewGuid(),
-                Name = "Should Not Persist"
+                Name = name
             });
         await ArrangeData.SaveChangesAsync();
 
-        var count = await ActData.Companies.CountAsync();
-        Assert.Equal(1, count);
-    }
-
-    [Fact]
-    [SharedDbWithTransaction]
-    public async Task StartsWithEmptyDatabase()
-    {
-        var count = await ActData.Companies.CountAsync();
-        Assert.Equal(0, count);
+        var companies = await ActData.Companies.ToListAsync();
+        var only = Assert.Single(companies);
+        Assert.Equal(name, only.Name);
     }
 }
 ```
-<sup><a href='/src/Elforyn.Xunit.V3.Tests/SharedDbTests.cs#L1-L52' title='Snippet source file'>snippet source</a> | <a href='#snippet-SharedDbTestsXunitV3' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Elforyn.Xunit.V3.Tests/PooledDbTests.cs#L1-L64' title='Snippet source file'>snippet source</a> | <a href='#snippet-PooledDbTestsXunitV3' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+
+## NoDb
+
+Mark a test method with `[NoDb]` when it does not touch the database, for example a test that renders a document, formats output, or runs a validator. The test still inherits from `PgTestBase`, so it can live next to related database tests, but no database is built for it.<!-- include: no-db. path: /pages/mdsource/no-db.include.md -->
+
+A test without any attribute gets a new database per test, which is the most expensive mode. So a database-free test in a `PgTestBase` class should be marked `[NoDb]` rather than left unmarked.
+
+In a `[NoDb]` test `Database` and `ArrangeData` are null, so code under test that takes a context it never uses can still be constructed with `ArrangeData`. Accessing `ActData` or `AssertData`, or calling `Reset`, throws.
+
+In a database test, recording resumes on the first access of `ActData`. A `[NoDb]` test has no `ActData`, so recording is resumed when the test starts. Other recorded activity, such as messages sent by the code under test, still appears in the snapshot.
+
+`[NoDb]` can also be applied to a test class. The nearest attribute wins, so a method marked `[PooledDb]`, `[SharedDb]`, or `[NewDb]` in a `[NoDb]` class gets a database.<!-- endInclude -->
 
 
 ## Parallel Execution

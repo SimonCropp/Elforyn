@@ -3,29 +3,8 @@ namespace Elforyn;
 public partial class PgInstance<TDbContext>
     where TDbContext : DbContext
 {
-    public async Task<PgDatabase<TDbContext>> BuildShared(bool useTransaction = false)
-    {
-        var connection = await Wrapper.OpenSharedDatabase();
-
-        NpgsqlTransaction? transaction = null;
-        if (useTransaction)
-        {
-            transaction = await connection.BeginTransactionAsync();
-        }
-
-        var database = new PgDatabase<TDbContext>(
-            this,
-            connection,
-            "Shared",
-            constructInstance,
-            () => Task.CompletedTask,
-            null,
-            npgsqlOptionsBuilder,
-            readOnly: !useTransaction,
-            transaction: transaction);
-        await database.Start();
-        return database;
-    }
+    public Task<PgDatabase<TDbContext>> BuildShared(bool useTransaction = false) =>
+        BuildShared(null, useTransaction);
 
     public async Task<PgDatabase<TDbContext>> BuildShared(
         IEnumerable<object>? data,
@@ -44,23 +23,44 @@ public partial class PgInstance<TDbContext>
         }
 
         var connection = await Wrapper.OpenSharedDatabase(initialize);
+        return await BuildReused(connection, "Shared", useTransaction);
+    }
 
+    // For a database that outlives the test. The connection is read-only, other than in the transaction
+    // that is rolled back when the test ends, so a test can not leave anything for the next.
+    async Task<PgDatabase<TDbContext>> BuildReused(
+        NpgsqlConnection connection,
+        string name,
+        bool useTransaction,
+        Action? released = null)
+    {
         NpgsqlTransaction? transaction = null;
         if (useTransaction)
         {
-            transaction = await connection.BeginTransactionAsync();
+            try
+            {
+                transaction = await connection.BeginTransactionAsync();
+                await connection.ExecuteCommandAsync("SET TRANSACTION READ WRITE");
+            }
+            catch
+            {
+                await connection.DisposeAsync();
+                released?.Invoke();
+                throw;
+            }
         }
 
         var database = new PgDatabase<TDbContext>(
             this,
             connection,
-            "Shared",
+            name,
             constructInstance,
             () => Task.CompletedTask,
             null,
             npgsqlOptionsBuilder,
             readOnly: !useTransaction,
-            transaction: transaction);
+            transaction: transaction,
+            released: released);
         await database.Start();
         return database;
     }

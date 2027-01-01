@@ -9,5 +9,5 @@ public static class ConnectionSettings
         ElforynSettings.ConnectionBuilder(_ => _.Timeout = 300);
     }
 
-    public static string ConnectionString { get; set; }
+    public static string ConnectionString { get; set; } = null!;
 }

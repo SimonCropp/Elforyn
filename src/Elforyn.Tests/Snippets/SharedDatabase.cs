@@ -35,12 +35,12 @@ public class SharedDatabase(SharedDatabase.Fixture fixture) : IClassFixture<Shar
 
     #endregion
 
-    #region PgSharedDatabase_WithTransaction
+    #region PgPooledDatabase
 
     [Fact]
-    public async Task SharedDatabaseWithTransactionTest()
+    public async Task PooledDatabaseTest()
     {
-        await using var database = await pgInstance.BuildShared(useTransaction: true);
+        await using var database = await pgInstance.BuildPooled();
 
         database.Context.TestEntities.Add(
             new()

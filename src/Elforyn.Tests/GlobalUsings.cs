@@ -1,7 +1,10 @@
 global using System;
+global using System.Collections;
+global using System.Collections.Concurrent;
 global using System.Collections.Generic;
 global using System.Linq;
 global using System.Runtime.CompilerServices;
+global using System.Threading;
 global using System.Threading.Tasks;
 global using Elforyn;
 global using Microsoft.EntityFrameworkCore;
@@ -9,5 +12,6 @@ global using Microsoft.EntityFrameworkCore.Infrastructure;
 global using Microsoft.EntityFrameworkCore.Metadata;
 global using Microsoft.EntityFrameworkCore.Migrations;
 global using Microsoft.EntityFrameworkCore.Migrations.Operations;
+global using Microsoft.Extensions.DependencyInjection;
 global using Npgsql;
 global using Xunit;

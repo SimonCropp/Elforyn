@@ -11,6 +11,7 @@ public partial class PgDatabase<TDbContext> :
     IEnumerable<object>? data;
     Action<NpgsqlDbContextOptionsBuilder>? npgsqlOptionsBuilder;
     bool readOnly;
+    Action? released;
 
     internal PgDatabase(
         PgInstance<TDbContext> instance,
@@ -21,7 +22,8 @@ public partial class PgDatabase<TDbContext> :
         IEnumerable<object>? data,
         Action<NpgsqlDbContextOptionsBuilder>? npgsqlOptionsBuilder,
         bool readOnly = false,
-        NpgsqlTransaction? transaction = null)
+        NpgsqlTransaction? transaction = null,
+        Action? released = null)
     {
         Name = name;
         this.instance = instance;
@@ -30,6 +32,7 @@ public partial class PgDatabase<TDbContext> :
         this.data = data;
         this.npgsqlOptionsBuilder = npgsqlOptionsBuilder;
         this.readOnly = readOnly;
+        this.released = released;
         ConnectionString = connection.ConnectionString;
         Connection = connection;
         Transaction = transaction;
@@ -54,23 +57,24 @@ public partial class PgDatabase<TDbContext> :
 
     public static implicit operator NpgsqlConnection(PgDatabase<TDbContext> instance) => instance.Connection;
 
-    internal Task Start()
+    internal async Task Start()
     {
-        Context = NewDbContext();
-        NoTrackingContext = NewDbContext(QueryTrackingBehavior.NoTracking);
-
-        if (Transaction is not null)
+        try
         {
-            Context.Database.UseTransaction(Transaction);
-            NoTrackingContext.Database.UseTransaction(Transaction);
-        }
+            Context = NewDbContext();
+            NoTrackingContext = NewDbContext(QueryTrackingBehavior.NoTracking);
 
-        if (data is not null)
+            if (data is not null)
+            {
+                await AddData(data);
+            }
+        }
+        catch
         {
-            return AddData(data);
+            // The caller never gets this instance, so can not dispose it
+            await DisposeAsync();
+            throw;
         }
-
-        return Task.CompletedTask;
     }
 
     public TDbContext Context { get; private set; } = null!;
@@ -81,8 +85,19 @@ public partial class PgDatabase<TDbContext> :
 
     public TDbContext NewDbContext(QueryTrackingBehavior? tracking = null)
     {
+        var context = NewDbContext(Connection, tracking);
+        if (Transaction is not null)
+        {
+            context.Database.UseTransaction(Transaction);
+        }
+
+        return context;
+    }
+
+    TDbContext NewDbContext(NpgsqlConnection connection, QueryTrackingBehavior? tracking)
+    {
         var builder = DefaultOptionsBuilder.Build<TDbContext>();
-        builder.UseNpgsql(Connection, npgsqlOptionsBuilder);
+        builder.UseNpgsql(connection, npgsqlOptionsBuilder);
         builder.ApplyQueryTracking(tracking);
         if (readOnly)
         {
@@ -95,7 +110,7 @@ public partial class PgDatabase<TDbContext> :
     public TDbContext NewConnectionOwnedDbContext(QueryTrackingBehavior? tracking = null)
     {
         var builder = DefaultOptionsBuilder.Build<TDbContext>();
-        builder.UseNpgsql(Connection.ConnectionString, npgsqlOptionsBuilder);
+        builder.UseNpgsql(ConnectionString, npgsqlOptionsBuilder);
         builder.ApplyQueryTracking(tracking);
         if (readOnly)
         {
@@ -107,27 +122,38 @@ public partial class PgDatabase<TDbContext> :
 
     public async ValueTask DisposeAsync()
     {
-        // ReSharper disable ConditionIsAlwaysTrueOrFalse
-        // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
-        if (Context is not null)
+        try
         {
-            await Context.DisposeAsync();
-        }
+            // ReSharper disable ConditionIsAlwaysTrueOrFalse
+            // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
+            if (Context is not null)
+            {
+                await Context.DisposeAsync();
+            }
 
-        // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
-        if (NoTrackingContext is not null)
+            // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
+            if (NoTrackingContext is not null)
+            {
+                await NoTrackingContext.DisposeAsync();
+            }
+            // ReSharper restore ConditionIsAlwaysTrueOrFalse
+
+            if (Transaction != null)
+            {
+                // Rolls back, unless the test has already committed or rolled back
+                await Transaction.DisposeAsync();
+            }
+        }
+        finally
         {
-            await NoTrackingContext.DisposeAsync();
-        }
-        // ReSharper restore ConditionIsAlwaysTrueOrFalse
+            await Connection.DisposeAsync();
 
-        if (Transaction != null)
-        {
-            await Transaction.RollbackAsync();
-            await Transaction.DisposeAsync();
+            // Last, since another test can lease the database as soon as it is released.
+            // Cleared, so disposing twice does not release it twice.
+            var action = released;
+            released = null;
+            action?.Invoke();
         }
-
-        await Connection.DisposeAsync();
     }
 
     public async Task Delete()

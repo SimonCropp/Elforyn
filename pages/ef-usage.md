@@ -319,17 +319,22 @@ public async Task SharedDatabaseTest()
 <sup><a href='/src/Elforyn.Tests/Snippets/SharedDatabase.cs#L26-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgSharedDatabase' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-Pass `useTransaction: true` to get an auto-rolling-back transaction, allowing writes without affecting other tests.
+The database is read-only, which is enforced by PostgreSQL, so a test can not affect the others.
 
-Note: `useTransaction: true` means that on test failure the resulting database cannot be inspected (since the transaction is rolled back). A workaround when debugging a failure is to temporarily remove `useTransaction: true`.
+Pass `useTransaction: true` to allow writes, in a transaction that is rolled back when the `PgDatabase` is disposed. Tests that run at the same time can then block each other, since they share one database. Prefer `BuildPooled`, which gives each its own.
 
-<!-- snippet: PgSharedDatabase_WithTransaction -->
-<a id='snippet-PgSharedDatabase_WithTransaction'></a>
+
+## Pooled Database
+
+`BuildPooled` leases a database from a pool that is built once from the template. Writes are in a transaction that is rolled back when the `PgDatabase` is disposed, which also returns the database to the pool. This is useful for tests that write, but do not need their changes to be committed.
+
+<!-- snippet: PgPooledDatabase -->
+<a id='snippet-PgPooledDatabase'></a>
 ```cs
 [Fact]
-public async Task SharedDatabaseWithTransactionTest()
+public async Task PooledDatabaseTest()
 {
-    await using var database = await pgInstance.BuildShared(useTransaction: true);
+    await using var database = await pgInstance.BuildPooled();
 
     database.Context.TestEntities.Add(
         new()
@@ -341,8 +346,12 @@ public async Task SharedDatabaseWithTransactionTest()
     Assert.Equal(1, database.Context.TestEntities.Count());
 }
 ```
-<sup><a href='/src/Elforyn.Tests/Snippets/SharedDatabase.cs#L38-L55' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgSharedDatabase_WithTransaction' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Elforyn.Tests/Snippets/SharedDatabase.cs#L38-L55' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgPooledDatabase' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+The size of the pool is `ElforynSettings.PoolSize`, which defaults to the `Elforyn_PoolSize` environment variable, or `Environment.ProcessorCount`. When every database is leased, `BuildPooled` waits for one to be returned.
+
+Note: on test failure the resulting database cannot be inspected (since the transaction is rolled back). A workaround when debugging a failure is to temporarily use `Build`.
 
 
 ### EntityFramework DefaultOptionsBuilder
