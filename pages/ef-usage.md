@@ -56,8 +56,8 @@ If all tests that need to use the PgInstance existing in the same test class, th
 <!-- snippet: PgStaticConstructor -->
 <a id='snippet-PgStaticConstructor'></a>
 ```cs
-public class Tests(StaticConstructor.Tests.Fixture fixture) :
-    IClassFixture<StaticConstructor.Tests.Fixture>
+public class Tests(Tests.Fixture fixture) :
+    IClassFixture<Tests.Fixture>
 {
     public class Fixture : IAsyncDisposable
     {
@@ -156,8 +156,8 @@ Data can be seeded into the template database for use across all tests:
 <!-- snippet: PgBuildTemplate -->
 <a id='snippet-PgBuildTemplate'></a>
 ```cs
-public class BuildTemplate(PgBuildTemplate.BuildTemplate.Fixture fixture) :
-    IClassFixture<PgBuildTemplate.BuildTemplate.Fixture>
+public class BuildTemplate(BuildTemplate.Fixture fixture) :
+    IClassFixture<BuildTemplate.Fixture>
 {
     public class Fixture : IAsyncDisposable
     {
