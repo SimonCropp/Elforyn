@@ -4,6 +4,7 @@ partial class Wrapper : IDisposable
     string templateName;
     string sharedDbName;
     string cloneComment;
+    Worktree? worktree;
     Func<NpgsqlConnection, Task>? callback;
     SemaphoreSlim semaphoreSlim = new(1, 1);
     SemaphoreSlim sharedLock = new(1, 1);
@@ -13,14 +14,16 @@ partial class Wrapper : IDisposable
     public Wrapper(
         string connectionString,
         string name,
-        Func<NpgsqlConnection, Task>? callback = null)
+        Func<NpgsqlConnection, Task>? callback = null,
+        Worktree? worktree = null)
     {
         ElforynLogging.WrapperCreated = true;
         this.connectionString = connectionString;
-        var lowerName = name.ToLowerInvariant();
+        this.worktree = worktree;
+        var lowerName = $"{name}{worktree?.Suffix}".ToLowerInvariant();
         templateName = TruncateIdentifier($"elforyn_{lowerName}");
         sharedDbName = $"shared_{lowerName}";
-        cloneComment = $"Elforyn clone of {templateName}";
+        cloneComment = CloneComment(templateName);
         this.callback = callback;
     }
 
@@ -52,6 +55,7 @@ partial class Wrapper : IDisposable
     {
         var stopwatch = Stopwatch.StartNew();
         InnerStart(timestamp, buildTemplate);
+        WorktreeCleanup = DropDeletedWorktrees();
         var message = $"Start `{templateName}` {stopwatch.ElapsedMilliseconds}ms.";
         ElforynLogging.Log(message);
     }
@@ -104,14 +108,14 @@ partial class Wrapper : IDisposable
 
         ElforynLogging.LogIfVerbose($"ServerVersion: {masterConnection.ServerVersion}");
 
-        await LockTemplate(masterConnection);
+        await LockTemplate(masterConnection, templateName);
         try
         {
             await EnsureTemplate(masterConnection, timestamp, buildTemplate);
         }
         finally
         {
-            await UnlockTemplate(masterConnection);
+            await UnlockTemplate(masterConnection, templateName);
         }
     }
 
@@ -148,11 +152,17 @@ partial class Wrapper : IDisposable
             }
 
             // Timestamp mismatch - rebuild
-            await DropTemplateDatabase(masterConnection);
+            await DropTemplateDatabase(masterConnection, templateName);
         }
 
         // Create new template database
         await masterConnection.ExecuteCommandAsync($"""CREATE DATABASE "{templateName}" """);
+
+        // Otherwise a build that fails would leave a template that can not be traced to the worktree
+        if (worktree != null)
+        {
+            await StoreComment(masterConnection, null);
+        }
 
         var connStr = ElforynSettings.BuildConnectionString(connectionString, templateName);
         await using (var templateConnection = new NpgsqlConnection(connStr))
@@ -163,34 +173,57 @@ partial class Wrapper : IDisposable
             {
                 await callback(templateConnection);
             }
-            // Compact the template database to minimize file-level copy size
-            await templateConnection.ExecuteCommandAsync("VACUUM FULL");
+            await Compact(templateConnection);
         }
 
         // Store timestamp as a database comment
-        var timestampStr = timestamp.ToString("O");
-        await masterConnection.ExecuteCommandAsync($"""COMMENT ON DATABASE "{templateName}" IS '{timestampStr}'""");
+        await StoreComment(masterConnection, timestamp);
 
         // Mark as template and disallow connections
         await masterConnection.ExecuteCommandAsync($"""ALTER DATABASE "{templateName}" WITH ALLOW_CONNECTIONS false IS_TEMPLATE true""");
+    }
+
+    // Compact the template database to minimize file-level copy size.
+    // Without a list of tables, VACUUM FULL also rewrites the catalogs that are shared by every database on
+    // the server. Those are not part of the copy, and locking them deadlocks with other templates that are
+    // being built, and with connections that are being opened.
+    static async Task Compact(NpgsqlConnection templateConnection)
+    {
+        await using var command = templateConnection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT string_agg(oid::regclass::text, ', ')
+            FROM pg_class
+            WHERE relkind IN ('r', 'm') AND
+                  relpersistence <> 't' AND
+                  NOT relisshared
+            """;
+        var tables = (string) (await command.ExecuteScalarAsync())!;
+        await templateConnection.ExecuteCommandAsync($"VACUUM FULL {tables}");
+    }
+
+    Task StoreComment(NpgsqlConnection masterConnection, DateTime? timestamp)
+    {
+        var comment = TemplateComment.For(timestamp, worktree).ToString();
+        return masterConnection.ExecuteCommandAsync($"""COMMENT ON DATABASE "{templateName}" IS '{comment.Replace("'", "''")}'""");
     }
 
     // Several processes can start against the same template: a test run with --report-trx starts the
     // test executable twice, and the same tests can be run from the command line and an IDE at once.
     // An advisory lock lets the first build the template, and the rest wait and then use it.
     // If a process dies, the server closes its connection, which releases the lock.
-    async Task LockTemplate(NpgsqlConnection masterConnection)
+    static async Task LockTemplate(NpgsqlConnection masterConnection, string templateName)
     {
         await using var command = masterConnection.CreateCommand();
         command.CommandText = "SELECT pg_advisory_lock(@key)";
-        command.Parameters.AddWithValue("key", TemplateLockKey());
+        command.Parameters.AddWithValue("key", TemplateLockKey(templateName));
         // The process holding the lock can take as long as it needs to build the template
         command.CommandTimeout = 0;
         await command.ExecuteNonQueryAsync();
     }
 
     // Closing the connection is not enough, since ConnectionBuilder can turn on connection pooling
-    async Task UnlockTemplate(NpgsqlConnection masterConnection)
+    static async Task UnlockTemplate(NpgsqlConnection masterConnection, string templateName)
     {
         // A broken connection has already released the lock. Unlocking would hide the original exception.
         if (masterConnection.State != System.Data.ConnectionState.Open)
@@ -200,11 +233,11 @@ partial class Wrapper : IDisposable
 
         await using var command = masterConnection.CreateCommand();
         command.CommandText = "SELECT pg_advisory_unlock(@key)";
-        command.Parameters.AddWithValue("key", TemplateLockKey());
+        command.Parameters.AddWithValue("key", TemplateLockKey(templateName));
         await command.ExecuteNonQueryAsync();
     }
 
-    long TemplateLockKey() =>
+    static long TemplateLockKey(string templateName) =>
         BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes(templateName)));
 
     static async Task<bool> DatabaseExists(NpgsqlConnection connection, string dbName)
@@ -222,9 +255,9 @@ partial class Wrapper : IDisposable
         cmd.CommandText = "SELECT pg_catalog.shobj_description(d.oid, 'pg_database') FROM pg_database d WHERE d.datname = @name";
         cmd.Parameters.AddWithValue("name", dbName);
         var result = await cmd.ExecuteScalarAsync();
-        if (result is string comment && DateTime.TryParse(comment, null, System.Globalization.DateTimeStyles.RoundtripKind, out var dt))
+        if (result is string comment)
         {
-            return dt;
+            return TemplateComment.Parse(comment).Timestamp;
         }
 
         return null;
@@ -255,31 +288,40 @@ partial class Wrapper : IDisposable
         await WaitForPoolFill();
 
         await using var connection = await OpenMasterConnection();
-        await LockTemplate(connection);
+        await LockTemplate(connection, templateName);
         try
         {
-            foreach (var clone in await GetClones(connection))
-            {
-                await connection.ExecuteCommandAsync($"""DROP DATABASE IF EXISTS "{clone}" WITH (FORCE)""");
-            }
-
-            await DropTemplateDatabase(connection);
+            await DropInstance(connection, templateName);
         }
         finally
         {
-            await UnlockTemplate(connection);
+            await UnlockTemplate(connection, templateName);
         }
 
         Dispose();
     }
 
+    // The template is last, since it is what leads back to the rest if this does not complete
+    static async Task DropInstance(NpgsqlConnection connection, string templateName)
+    {
+        foreach (var clone in await GetClones(connection, templateName))
+        {
+            await connection.ExecuteCommandAsync($"""DROP DATABASE IF EXISTS "{clone}" WITH (FORCE)""");
+        }
+
+        await DropTemplateDatabase(connection, templateName);
+    }
+
+    static string CloneComment(string templateName) =>
+        $"Elforyn clone of {templateName}";
+
     // Includes those from earlier runs. Matching on the name would not be enough to tell them from
     // another instance, since the name of one template can start with the name of another.
-    async Task<List<string>> GetClones(NpgsqlConnection connection)
+    static async Task<List<string>> GetClones(NpgsqlConnection connection, string templateName)
     {
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT datname FROM pg_database WHERE pg_catalog.shobj_description(oid, 'pg_database') = @comment";
-        command.Parameters.AddWithValue("comment", cloneComment);
+        command.Parameters.AddWithValue("comment", CloneComment(templateName));
         await using var reader = await command.ExecuteReaderAsync();
         var names = new List<string>();
         while (await reader.ReadAsync())
@@ -290,7 +332,7 @@ partial class Wrapper : IDisposable
         return names;
     }
 
-    async Task DropTemplateDatabase(NpgsqlConnection connection)
+    static async Task DropTemplateDatabase(NpgsqlConnection connection, string templateName)
     {
         if (!await DatabaseExists(connection, templateName))
         {

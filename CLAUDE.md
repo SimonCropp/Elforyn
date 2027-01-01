@@ -39,6 +39,7 @@ Each adapter (`Elforyn.NUnit`, `Elforyn.Xunit.V3`, `Elforyn.MSTest`, `Elforyn.TU
 - `Wrapper` (`Elforyn/Wrapper.cs`) - PostgreSQL template database lifecycle using `CREATE DATABASE ... TEMPLATE`, timestamp via `COMMENT ON DATABASE`
 - `PgInstance<TDbContext>` - Template creation, database cloning, timestamp-based invalidation
 - `PgDatabase<TDbContext>` - Per-test database, disposal, connection management
+- `Worktree` (`Elforyn/Worktree.cs`) - Detects a linked git worktree. `Wrapper` adds its suffix to database names, and `Wrapper_Worktrees.cs` drops the databases of deleted worktrees
 - `PgTestBase<TDbContext>` - Framework-specific test base class
 
 ## Important Conventions

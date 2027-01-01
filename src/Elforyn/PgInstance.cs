@@ -85,7 +85,8 @@ public partial class PgInstance<TDbContext> :
         Wrapper = new(
             connectionString,
             storageValue.Name,
-            wrapperCallback);
+            wrapperCallback,
+            Worktree.Current);
 
         Wrapper.Start(resultTimestamp, BuildTemplate);
     }

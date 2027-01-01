@@ -22,6 +22,7 @@ toc
   * [EntityFramework Migrations](/pages/efmigrations.md)
   * [Logging](/pages/logging.md)
   * [Template Re-generation](/pages/template-regen.md)
+  * [Git worktrees](/pages/worktrees.md)
 
 
 ## NuGet packages

@@ -69,6 +69,6 @@ public class ConnectionTests(ConnectionTests.Fixture fixture) :
         await Assert.ThrowsAsync<DbUpdateException>(
             () => instance.Build("FailedSeed", [new TestEntity {Name = null!}]));
 
-        await Server.AssertNoConnections("elforyn_connectiontests_failedseed");
+        await Server.AssertNoConnections($"{InstanceFixture.TemplateName("ConnectionTests")}_failedseed");
     }
 }

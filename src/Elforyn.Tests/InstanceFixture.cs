@@ -11,6 +11,10 @@ public abstract class InstanceFixture(string storage) :
             storage: new Storage(storage),
             timestamp: timestamp);
 
+    // Has a suffix when these tests are run from a linked git worktree
+    public static string TemplateName(string storage) =>
+        $"elforyn_{storage}{Worktree.Current?.Suffix}".ToLowerInvariant();
+
     public async ValueTask DisposeAsync() =>
         await Instance.Cleanup();
 }

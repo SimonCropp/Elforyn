@@ -46,6 +46,7 @@ Provides a wrapper around [PostgreSQL](https://www.postgresql.org/) to simplify 
   * [EntityFramework Migrations](/pages/efmigrations.md)
   * [Logging](/pages/logging.md)
   * [Template Re-generation](/pages/template-regen.md)
+  * [Git worktrees](/pages/worktrees.md)
 
 
 ## NuGet packages

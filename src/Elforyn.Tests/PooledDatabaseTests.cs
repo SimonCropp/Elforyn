@@ -152,7 +152,7 @@ public class PooledDatabaseTests :
         await (await instance.BuildPooled()).DisposeAsync();
         await instance.Cleanup();
 
-        Assert.Empty(await Server.DatabasesStartingWith("elforyn_pooledcleanup"));
+        Assert.Empty(await Server.DatabasesOf("PooledCleanup"));
     }
 
     // The connections of the first pool were closed by the server when its databases were dropped
@@ -176,7 +176,7 @@ public class PooledDatabaseTests :
     public async Task FailedFillIsReported()
     {
         // A template can not be dropped, so the second database of the pool can not be replaced
-        const string second = "elforyn_pooledfailedfill_pooled2";
+        var second = $"{InstanceFixture.TemplateName("PooledFailedFill")}_pooled2";
         await Server.Execute($"create database {second}");
         await Server.Execute($"alter database {second} is_template true");
 

@@ -21,6 +21,24 @@ public class InstanceTests
         await instances[0].Cleanup();
     }
 
+    // Opening a connection, and building a template, read the catalogs that are shared by every database on the
+    // server. If a build also locked them, then it would deadlock with others that run at the same time.
+    [Fact]
+    public async Task BuildDoesNotLockSharedCatalogs()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var connection = await Server.Open();
+        await using var transaction = await connection.BeginTransactionAsync(cancellation);
+        // what was read stays locked against a rewrite until the transaction ends
+        await Server.Execute(connection, "select from pg_authid, pg_tablespace, pg_database limit 1");
+
+        var instance = InstanceFixture.Create("SharedCatalogs", timestamp);
+        var database = await instance.Build("database").WaitAsync(TimeSpan.FromSeconds(20), cancellation);
+
+        await database.DisposeAsync();
+        await instance.Cleanup();
+    }
+
     [Fact]
     public async Task CleanupDropsEverything()
     {
@@ -35,7 +53,7 @@ public class InstanceTests
 
         await instance.Cleanup();
 
-        Assert.Empty(await Server.DatabasesStartingWith("elforyn_cleanupdropseverything"));
+        Assert.Empty(await Server.DatabasesOf("CleanupDropsEverything"));
     }
 
     [Fact]
@@ -44,7 +62,7 @@ public class InstanceTests
         var instance = InstanceFixture.Create("CleanupWhileStarting", timestamp);
         await instance.Cleanup();
 
-        Assert.Empty(await Server.DatabasesStartingWith("elforyn_cleanupwhilestarting"));
+        Assert.Empty(await Server.DatabasesOf("CleanupWhileStarting"));
     }
 
     // Storage.FromSuffix gives one instance a name that starts with the name of another
