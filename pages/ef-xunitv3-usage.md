@@ -5,7 +5,7 @@ Source File: /pages/mdsource/ef-xunitv3-usage.source.md
 To change this file edit the source file and then run MarkdownSnippets.
 -->
 
-# EntityFramework Core xunit.v3 Usage
+# EntityFramework xunit.v3 Usage
 
 Combines [Elforyn](/pages/ef-usage.md), [xunit.v3](https://xunit.net/), [Verify.XunitV3](https://github.com/VerifyTests/Verify#verifyxunitv3), and [Verify.EntityFramework](https://github.com/VerifyTests/Verify.EntityFramework) into a test base class that provides an isolated database per test with [Arrange-Act-Assert](https://learn.microsoft.com/en-us/visualstudio/test/unit-test-basics#write-your-tests) phase enforcement.
 
@@ -78,26 +78,32 @@ public class Employee
 
 `PgTestBase<T>.Initialize` needs to be called once. This is best done in a [ModuleInitializer](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/proposals/csharp-9.0/module-initializers):
 
-<!-- snippet: Elforyn.Xunit.V3.Tests/ModuleInitializer.cs -->
-<a id='snippet-Elforyn.Xunit.V3.Tests/ModuleInitializer.cs'></a>
+<!-- snippet: Elforyn.MSTest.Tests/ConnectionSettings.cs -->
+<a id='snippet-Elforyn.MSTest.Tests/ConnectionSettings.cs'></a>
 ```cs
-public static class ModuleInitializer
+public static class ConnectionSettings
 {
-    static string ConnectionString =>
-        Environment.GetEnvironmentVariable("Elforyn_ConnectionString") ??
-        "Host=localhost;Username=postgres;Password=postgres";
-
     [ModuleInitializer]
     public static void Initialize()
     {
-        VerifyDiffPlex.Initialize(OutputType.Compact);
-        VerifierSettings.InitializePlugins();
+        if (Environment.GetEnvironmentVariable("AppVeyor") == "True")
+        {
+            ConnectionString = "Username=postgres;Password=Password12!;Host=localhost";
+        }
+        else
+        {
+            ConnectionString = Environment.GetEnvironmentVariable("Elforyn_ConnectionString") ??
+                               "Username=postgres;Password=postgres;Host=localhost";
+        }
+
         ElforynSettings.ConnectionBuilder(_ => _.Timeout = 300);
         PgTestBase<TheDbContext>.Initialize(ConnectionString);
     }
+
+    public static string ConnectionString { get; set; } = null!;
 }
 ```
-<sup><a href='/src/Elforyn.Xunit.V3.Tests/ModuleInitializer.cs#L1-L15' title='Snippet source file'>snippet source</a> | <a href='#snippet-Elforyn.Xunit.V3.Tests/ModuleInitializer.cs' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Elforyn.MSTest.Tests/ConnectionSettings.cs#L1-L21' title='Snippet source file'>snippet source</a> | <a href='#snippet-Elforyn.MSTest.Tests/ConnectionSettings.cs' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 

@@ -5,9 +5,9 @@ Source File: /pages/mdsource/ef-usage.source.md
 To change this file edit the source file and then run MarkdownSnippets.
 -->
 
-# EntityFramework Core Usage
+# EntityFramework Usage
 
-Interactions with PostgreSQL via [Entity Framework Core](https://docs.microsoft.com/en-us/ef/core/).
+Interactions with PostgreSQL via [Entity Framework](https://docs.microsoft.com/en-us/ef/core/).
 
 
 ## Elforyn package [![NuGet Status](https://img.shields.io/nuget/v/Elforyn.svg)](https://www.nuget.org/packages/Elforyn/)
@@ -56,18 +56,23 @@ If all tests that need to use the PgInstance existing in the same test class, th
 <!-- snippet: PgStaticConstructor -->
 <a id='snippet-PgStaticConstructor'></a>
 ```cs
-public class Tests
+public class Tests(StaticConstructor.Tests.Fixture fixture) :
+    IClassFixture<StaticConstructor.Tests.Fixture>
 {
-    static string ConnectionString =>
-        Environment.GetEnvironmentVariable("Elforyn_ConnectionString") ??
-        "Host=localhost;Username=postgres;Password=postgres";
-
-    static PgInstance<TheDbContext> pgInstance;
-
-    static Tests() =>
-        pgInstance = new(
-            ConnectionString,
+    public class Fixture : IAsyncDisposable
+    {
+        public PgInstance<TheDbContext> PgInstance { get; } = new(
+            ConnectionSettings.ConnectionString,
             builder => new(builder.Options));
+
+        public async ValueTask DisposeAsync()
+        {
+            await PgInstance.Cleanup();
+            PgInstance.Dispose();
+        }
+    }
+
+    PgInstance<TheDbContext> pgInstance = fixture.PgInstance;
 
     [Fact]
     public async Task Test()
@@ -80,7 +85,7 @@ public class Tests
         Assert.Equal(1, database.Context.TestEntities.Count());
     }
 ```
-<sup><a href='/src/Elforyn.Tests/Snippets/StaticConstructor.cs#L11-L37' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgStaticConstructor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Elforyn.Tests/Snippets/StaticConstructor.cs#L11-L42' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgStaticConstructor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 
@@ -93,15 +98,11 @@ If multiple tests need to use the PgInstance, then the PgInstance should be init
 ```cs
 public abstract class TestBase
 {
-    static string ConnectionString =>
-        Environment.GetEnvironmentVariable("Elforyn_ConnectionString") ??
-        "Host=localhost;Username=postgres;Password=postgres";
-
     static PgInstance<TheDbContext> pgInstance;
 
     static TestBase() =>
         pgInstance = new(
-            ConnectionString,
+            ConnectionSettings.ConnectionString,
             constructInstance: builder => new(builder.Options));
 
     public static Task<PgDatabase<TheDbContext>> LocalDb(
@@ -128,7 +129,7 @@ public class Tests :
     }
 }
 ```
-<sup><a href='/src/Elforyn.Tests/Snippets/PgTestBaseUsage.cs#L11-L50' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgTestBase' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Elforyn.Tests/Snippets/PgTestBaseUsage.cs#L11-L46' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgTestBase' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 
@@ -155,17 +156,13 @@ Data can be seeded into the template database for use across all tests:
 <!-- snippet: PgBuildTemplate -->
 <a id='snippet-PgBuildTemplate'></a>
 ```cs
-public class BuildTemplate
+public class BuildTemplate(PgBuildTemplate.BuildTemplate.Fixture fixture) :
+    IClassFixture<PgBuildTemplate.BuildTemplate.Fixture>
 {
-    static string ConnectionString =>
-        Environment.GetEnvironmentVariable("Elforyn_ConnectionString") ??
-        "Host=localhost;Username=postgres;Password=postgres";
-
-    static PgInstance<TheDbContext> pgInstance;
-
-    static BuildTemplate() =>
-        pgInstance = new(
-            ConnectionString,
+    public class Fixture : IAsyncDisposable
+    {
+        public PgInstance<TheDbContext> PgInstance { get; } = new(
+            ConnectionSettings.ConnectionString,
             constructInstance: builder => new(builder.Options),
             buildTemplate: async context =>
             {
@@ -178,6 +175,15 @@ public class BuildTemplate
                 await context.SaveChangesAsync();
             });
 
+        public async ValueTask DisposeAsync()
+        {
+            await PgInstance.Cleanup();
+            PgInstance.Dispose();
+        }
+    }
+
+    PgInstance<TheDbContext> pgInstance = fixture.PgInstance;
+
     [Fact]
     public async Task BuildTemplateTest()
     {
@@ -186,7 +192,7 @@ public class BuildTemplate
         Assert.Equal(1, database.Context.TestEntities.Count());
     }
 ```
-<sup><a href='/src/Elforyn.Tests/Snippets/BuildTemplate.cs#L11-L44' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgBuildTemplate' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Elforyn.Tests/Snippets/BuildTemplate.cs#L11-L49' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgBuildTemplate' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 
@@ -202,7 +208,7 @@ Usage inside a test consists of two parts:
 ```cs
 await using var database = await pgInstance.Build();
 ```
-<sup><a href='/src/Elforyn.Tests/Snippets/PgSnippetTests.cs#L29-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgBuildDatabase' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Elforyn.Tests/Snippets/PgSnippetTests.cs#L34-L38' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgBuildDatabase' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 
@@ -214,7 +220,7 @@ await using var database = await pgInstance.Build();
 await using (var data = database.NewDbContext())
 {
 ```
-<sup><a href='/src/Elforyn.Tests/Snippets/PgSnippetTests.cs#L35-L40' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgBuildContext' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Elforyn.Tests/Snippets/PgSnippetTests.cs#L40-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgBuildContext' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 
@@ -225,7 +231,8 @@ The above are combined in a full test:
 <!-- snippet: PgSnippetTests -->
 <a id='snippet-PgSnippetTests'></a>
 ```cs
-public class PgSnippetTests
+public class PgSnippetTests(PgSnippetTests.Fixture fixture) :
+    IClassFixture<PgSnippetTests.Fixture>
 {
     public class MyDbContext(DbContextOptions options) :
         DbContext(options)
@@ -236,16 +243,20 @@ public class PgSnippetTests
             model.Entity<TheEntity>();
     }
 
-    static string ConnectionString =>
-        Environment.GetEnvironmentVariable("Elforyn_ConnectionString") ??
-        "Host=localhost;Username=postgres;Password=postgres";
-
-    static PgInstance<MyDbContext> pgInstance;
-
-    static PgSnippetTests() =>
-        pgInstance = new(
-            ConnectionString,
+    public class Fixture : IAsyncDisposable
+    {
+        public PgInstance<MyDbContext> PgInstance { get; } = new(
+            ConnectionSettings.ConnectionString,
             builder => new(builder.Options));
+
+        public async ValueTask DisposeAsync()
+        {
+            await PgInstance.Cleanup();
+            PgInstance.Dispose();
+        }
+    }
+
+    PgInstance<MyDbContext> pgInstance = fixture.PgInstance;
 
     [Fact]
     public async Task TheTest()
@@ -286,7 +297,7 @@ public class PgSnippetTests
         Assert.Equal(1, database.Context.TestEntities.Count());
     }
 ```
-<sup><a href='/src/Elforyn.Tests/Snippets/PgSnippetTests.cs#L1-L76' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgSnippetTests' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Elforyn.Tests/Snippets/PgSnippetTests.cs#L1-L81' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgSnippetTests' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 
@@ -305,7 +316,7 @@ public async Task SharedDatabaseTest()
     Assert.Equal(0, database.Context.TestEntities.Count());
 }
 ```
-<sup><a href='/src/Elforyn.Tests/Snippets/SharedDatabase.cs#L22-L32' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgSharedDatabase' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Elforyn.Tests/Snippets/SharedDatabase.cs#L26-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgSharedDatabase' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Pass `useTransaction: true` to get an auto-rolling-back transaction, allowing writes without affecting other tests.
@@ -330,7 +341,7 @@ public async Task SharedDatabaseWithTransactionTest()
     Assert.Equal(1, database.Context.TestEntities.Count());
 }
 ```
-<sup><a href='/src/Elforyn.Tests/Snippets/SharedDatabase.cs#L34-L51' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgSharedDatabase_WithTransaction' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Elforyn.Tests/Snippets/SharedDatabase.cs#L38-L55' title='Snippet source file'>snippet source</a> | <a href='#snippet-PgSharedDatabase_WithTransaction' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 

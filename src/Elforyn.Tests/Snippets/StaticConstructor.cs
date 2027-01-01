@@ -10,7 +10,8 @@ public class StaticConstructor
 
     #region PgStaticConstructor
 
-    public class Tests(StaticConstructor.Tests.Fixture fixture) : IClassFixture<StaticConstructor.Tests.Fixture>
+    public class Tests(StaticConstructor.Tests.Fixture fixture) :
+        IClassFixture<StaticConstructor.Tests.Fixture>
     {
         public class Fixture : IAsyncDisposable
         {

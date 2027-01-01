@@ -1,6 +1,8 @@
 name: on-push-do-docs
 on:
   push:
+permissions:
+  contents: write
 jobs:
   docs:
     runs-on: windows-latest

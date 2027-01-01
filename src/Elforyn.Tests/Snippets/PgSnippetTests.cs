@@ -1,5 +1,6 @@
 #region PgSnippetTests
-public class PgSnippetTests(PgSnippetTests.Fixture fixture) : IClassFixture<PgSnippetTests.Fixture>
+public class PgSnippetTests(PgSnippetTests.Fixture fixture) :
+    IClassFixture<PgSnippetTests.Fixture>
 {
     public class MyDbContext(DbContextOptions options) :
         DbContext(options)

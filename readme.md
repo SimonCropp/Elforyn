@@ -14,7 +14,7 @@ To change this file edit the source file and then run MarkdownSnippets.
 [![NuGet Status](https://img.shields.io/nuget/v/Elforyn.MSTest.svg?label=nuget:Elforyn.MSTest)](https://www.nuget.org/packages/Elforyn.MSTest/)
 [![NuGet Status](https://img.shields.io/nuget/v/Elforyn.TUnit.svg?label=nuget:Elforyn.TUnit)](https://www.nuget.org/packages/Elforyn.TUnit/)
 
-Provides a wrapper around [PostgreSQL](https://www.postgresql.org/) to simplify running tests against [Entity Framework Core](https://docs.microsoft.com/en-us/ef/core/) using `CREATE DATABASE ... TEMPLATE` for fast per-test database isolation.<!-- singleLineInclude: intro. path: /docs/mdsource/intro.include.md -->
+Provides a wrapper around [PostgreSQL](https://www.postgresql.org/) to simplify running tests against [Entity Framework](https://docs.microsoft.com/en-us/ef/core/) using `CREATE DATABASE ... TEMPLATE` for fast per-test database isolation.<!-- singleLineInclude: intro. path: /pages/mdsource/intro.include.md -->
 
 **See [Milestones](../../milestones?state=closed) for release notes.**
 
@@ -38,12 +38,12 @@ Provides a wrapper around [PostgreSQL](https://www.postgresql.org/) to simplify 
     * [Create PgDatabase Flow](#create-pgdatabase-flow)
   * [Debugging](#debugging)<!-- endToc -->
   * [Design](/pages/design.md)
-  * [EntityFramework Core Usage](/pages/ef-usage.md)
-  * [EntityFramework Core NUnit Usage](/pages/ef-nunit-usage.md)
-  * [EntityFramework Core xunit.v3 Usage](/pages/ef-xunitv3-usage.md)
-  * [EntityFramework Core MSTest Usage](/pages/ef-mstest-usage.md)
-  * [EntityFramework Core TUnit Usage](/pages/ef-tunit-usage.md)
-  * [EntityFramework Core Migrations](/pages/efmigrations.md)
+  * [EntityFramework Usage](/pages/ef-usage.md)
+  * [EntityFramework NUnit Usage](/pages/ef-nunit-usage.md)
+  * [EntityFramework xunit.v3 Usage](/pages/ef-xunitv3-usage.md)
+  * [EntityFramework MSTest Usage](/pages/ef-mstest-usage.md)
+  * [EntityFramework TUnit Usage](/pages/ef-tunit-usage.md)
+  * [EntityFramework Migrations](/pages/efmigrations.md)
   * [Logging](/pages/logging.md)
   * [Template Re-generation](/pages/template-regen.md)
 
@@ -240,4 +240,4 @@ The connection details will be written to [Trace.WriteLine](https://docs.microso
 
 ## Icon
 
-[Robot](https://thenounproject.com/term/robot/960055/) designed by [Creaticca Creative Agency](https://thenounproject.com/creaticca/) from [The Noun Project](https://thenounproject.com/).
+[Elephant](https://thenounproject.com/icon/elephant-8188383/) from [The Noun Project](https://thenounproject.com/).

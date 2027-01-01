@@ -10,7 +10,8 @@ public class PgBuildTemplate
 
     #region PgBuildTemplate
 
-    public class BuildTemplate(PgBuildTemplate.BuildTemplate.Fixture fixture) : IClassFixture<PgBuildTemplate.BuildTemplate.Fixture>
+    public class BuildTemplate(PgBuildTemplate.BuildTemplate.Fixture fixture) :
+        IClassFixture<PgBuildTemplate.BuildTemplate.Fixture>
     {
         public class Fixture : IAsyncDisposable
         {

@@ -23,7 +23,7 @@ snippet: Elforyn.MSTest.Tests/Model/Employee.cs
 
 `PgTestBase<T>.Initialize` needs to be called once. This is best done in a [ModuleInitializer](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/proposals/csharp-9.0/module-initializers):
 
-snippet: Elforyn.MSTest.Tests/ModuleInitializer.cs
+snippet: Elforyn.MSTest.Tests/ConnectionSettings.cs
 
 
 ## Usage in a Test
