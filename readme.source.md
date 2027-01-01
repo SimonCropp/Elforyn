@@ -1,6 +1,6 @@
 # <img src="/src/icon.png" height="30px"> Elforyn
 
-[![Build status](https://img.shields.io/appveyor/build/SimonCropp/Elforyn)](https://ci.appveyor.com/project/SimonCropp/Elforyn)
+[![Build status](https://github.com/SimonCropp/Elforyn/actions/workflows/build.yml/badge.svg)](https://github.com/SimonCropp/Elforyn/actions/workflows/build.yml)
 [![NuGet Status](https://img.shields.io/nuget/v/Elforyn.svg?label=nuget:Elforyn)](https://www.nuget.org/packages/Elforyn/)
 [![NuGet Status](https://img.shields.io/nuget/v/Elforyn.NUnit.svg?label=nuget:Elforyn.NUnit)](https://www.nuget.org/packages/Elforyn.NUnit/)
 [![NuGet Status](https://img.shields.io/nuget/v/Elforyn.Xunit.V3.svg?label=nuget:Elforyn.Xunit.V3)](https://www.nuget.org/packages/Elforyn.Xunit.V3/)
