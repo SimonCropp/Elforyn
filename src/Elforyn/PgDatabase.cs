@@ -11,7 +11,7 @@ public partial class PgDatabase<TDbContext> :
     IEnumerable<object>? data;
     Action<NpgsqlDbContextOptionsBuilder>? npgsqlOptionsBuilder;
     bool readOnly;
-    Action? released;
+    Action<bool>? released;
 
     internal PgDatabase(
         PgInstance<TDbContext> instance,
@@ -23,7 +23,7 @@ public partial class PgDatabase<TDbContext> :
         Action<NpgsqlDbContextOptionsBuilder>? npgsqlOptionsBuilder,
         bool readOnly = false,
         NpgsqlTransaction? transaction = null,
-        Action? released = null)
+        Action<bool>? released = null)
     {
         Name = name;
         this.instance = instance;
@@ -39,6 +39,9 @@ public partial class PgDatabase<TDbContext> :
     }
 
     public NpgsqlTransaction? Transaction { get; }
+
+    // False once the test has committed or rolled back
+    bool HasActiveTransaction => Transaction?.IsActive() == true;
 
     public string Name { get; }
 
@@ -86,7 +89,7 @@ public partial class PgDatabase<TDbContext> :
     public TDbContext NewDbContext(QueryTrackingBehavior? tracking = null)
     {
         var context = NewDbContext(Connection, tracking);
-        if (Transaction is not null)
+        if (HasActiveTransaction)
         {
             context.Database.UseTransaction(Transaction);
         }
@@ -102,6 +105,11 @@ public partial class PgDatabase<TDbContext> :
         if (readOnly)
         {
             builder.AddInterceptors(ReadOnlyInterceptor.Instance);
+        }
+
+        if (Transaction is not null)
+        {
+            builder.AddInterceptors(EndedTransactionInterceptor.Instance);
         }
 
         return constructInstance(builder);
@@ -122,6 +130,8 @@ public partial class PgDatabase<TDbContext> :
 
     public async ValueTask DisposeAsync()
     {
+        // Assumed until it is known that nothing was, so an exception can not hide it
+        var committed = true;
         try
         {
             // ReSharper disable ConditionIsAlwaysTrueOrFalse
@@ -142,6 +152,11 @@ public partial class PgDatabase<TDbContext> :
             {
                 // Rolls back, unless the test has already committed or rolled back
                 await Transaction.DisposeAsync();
+
+                if (released != null)
+                {
+                    committed = await TransactionMarker.WasCommitted(Connection);
+                }
             }
         }
         finally
@@ -152,7 +167,7 @@ public partial class PgDatabase<TDbContext> :
             // Cleared, so disposing twice does not release it twice.
             var action = released;
             released = null;
-            action?.Invoke();
+            action?.Invoke(committed);
         }
     }
 

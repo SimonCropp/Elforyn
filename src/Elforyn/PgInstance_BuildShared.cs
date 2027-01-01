@@ -32,7 +32,7 @@ public partial class PgInstance<TDbContext>
         NpgsqlConnection connection,
         string name,
         bool useTransaction,
-        Action? released = null)
+        Action<bool>? released = null)
     {
         NpgsqlTransaction? transaction = null;
         if (useTransaction)
@@ -40,12 +40,12 @@ public partial class PgInstance<TDbContext>
             try
             {
                 transaction = await connection.BeginTransactionAsync();
-                await connection.ExecuteCommandAsync("SET TRANSACTION READ WRITE");
+                await connection.ExecuteCommandAsync($"SET TRANSACTION READ WRITE; {TransactionMarker.Sql}");
             }
             catch
             {
                 await connection.DisposeAsync();
-                released?.Invoke();
+                released?.Invoke(false);
                 throw;
             }
         }

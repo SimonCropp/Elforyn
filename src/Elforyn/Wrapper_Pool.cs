@@ -2,7 +2,7 @@ partial class Wrapper
 {
     SemaphoreSlim poolLock = new(1, 1);
     SemaphoreSlim? poolLease;
-    ConcurrentQueue<string> poolAvailable = new();
+    ConcurrentQueue<(string Name, bool Replace)> poolAvailable = new();
     bool poolCreated;
     Task? poolFill;
     volatile Exception? poolFillException;
@@ -38,7 +38,7 @@ partial class Wrapper
         // background fill has not produced yet.
         await poolLease!.WaitAsync();
 
-        if (!poolAvailable.TryDequeue(out var name))
+        if (!poolAvailable.TryDequeue(out var available))
         {
             // Put the permit back so the next caller reaches the same conclusion rather than
             // waiting on a database that will never arrive.
@@ -47,25 +47,36 @@ partial class Wrapper
             throw new("Pooled database lease was acquired but no database was available. This indicates a release was missed.");
         }
 
+        var (name, replace) = available;
         try
         {
+            if (replace)
+            {
+                await CreatePooled(name);
+                replace = false;
+            }
+
             // Connection pooling is on, since each of these databases is opened and closed once per test
             var connection = await OpenExistingDatabase(name, readOnly: true, pool: true);
             return (connection, name);
         }
         catch
         {
-            ReleasePooled(name);
+            // Still to be replaced if that is what failed, so no test gets what another has committed
+            ReleasePooled(name, replace);
             throw;
         }
     }
 
     /// <summary>
     /// Returns a database leased by <see cref="OpenPooledDatabase" /> to the pool.
+    /// With <paramref name="replace" /> it is created again from the template before it is next leased.
+    /// That is done by the next lease, so there is no cost if the database is not needed again.
     /// </summary>
-    public void ReleasePooled(string name)
+    public void ReleasePooled(string name, bool replace = false)
     {
-        poolAvailable.Enqueue(name);
+        // Enqueue before releasing, so a waiter woken by the release always finds a database
+        poolAvailable.Enqueue((name, replace));
         poolLease!.Release();
     }
 
@@ -116,19 +127,21 @@ partial class Wrapper
     async Task AddPooled(int index)
     {
         var name = $"Pooled{index}";
+        await CreatePooled(name);
+        ReleasePooled(name);
+    }
+
+    async Task CreatePooled(string name)
+    {
         await using (await CreateDatabaseFromTemplate(name))
         {
         }
 
-        // An earlier instance in this process can have left connections to the database this replaced
+        // The connections to the database this replaced were closed by the server, but are still in the
+        // connection pool. They are from an earlier lease, or an earlier instance in this process.
         var pooledConnectionString = ElforynSettings.BuildConnectionString(connectionString, BuildDbName(name), readOnly: true, pool: true);
-        await using (var connection = new NpgsqlConnection(pooledConnectionString))
-        {
-            NpgsqlConnection.ClearPool(connection);
-        }
-
-        // Enqueue before releasing, so a waiter woken by the release always finds a database
-        ReleasePooled(name);
+        await using var connection = new NpgsqlConnection(pooledConnectionString);
+        NpgsqlConnection.ClearPool(connection);
     }
 
     void ThrowIfPoolFillFailed()

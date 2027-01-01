@@ -132,6 +132,12 @@ public class SharedDatabaseTests(SharedDatabaseTests.Fixture fixture) :
             await database.Transaction!.RollbackAsync(TestContext.Current.CancellationToken);
         }
 
+        Assert.Equal(0, await database.Count<TestEntity>());
+        await using (var context = database.NewDbContext())
+        {
+            Assert.Equal(0, await context.TestEntities.CountAsync(TestContext.Current.CancellationToken));
+        }
+
         await database.DisposeAsync();
         Assert.Equal(System.Data.ConnectionState.Closed, database.Connection.State);
     }

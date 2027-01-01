@@ -116,6 +116,197 @@ public class PooledDatabaseTests :
         await instance.Cleanup();
     }
 
+    [Fact]
+    public Task CommitIsNotSeenByNextTest() =>
+        AssertReplaced(_ => _.Transaction!.CommitAsync(TestContext.Current.CancellationToken));
+
+    // The last two are still in a transaction when the test ends, but not the one that is rolled back for it
+    [Theory]
+    [InlineData("commit")]
+    [InlineData("commit and chain")]
+    [InlineData("commit; begin")]
+    public Task CommitSqlIsNotSeenByNextTest(string sql) =>
+        AssertReplaced(_ => Server.Execute(_.Connection, sql));
+
+    // Npgsql uses the same object for both transactions
+    [Fact]
+    public Task CommitThenNewTransactionIsNotSeenByNextTest() =>
+        AssertReplaced(
+            async _ =>
+            {
+                await _.Transaction!.CommitAsync(TestContext.Current.CancellationToken);
+                await _.Connection.BeginTransactionAsync(TestContext.Current.CancellationToken);
+            });
+
+    [Fact]
+    public Task CommitThenCloseIsNotSeenByNextTest() =>
+        AssertReplaced(
+            async _ =>
+            {
+                await _.Transaction!.CommitAsync(TestContext.Current.CancellationToken);
+                await _.Connection.CloseAsync();
+            });
+
+    static async Task AssertReplaced(Func<PgDatabase<TestDbContext>, Task> commit)
+    {
+        ElforynSettings.PoolSize = 1;
+        var instance = InstanceFixture.Create("PooledCommitted");
+
+        uint committed;
+        await using (var database = await Lease(instance))
+        {
+            committed = await DatabaseId(database.Connection);
+            await database.AddData(new TestEntity {Name = "value"});
+            await commit(database);
+        }
+
+        await using (var database = await Lease(instance))
+        {
+            Assert.Equal(0, await database.Count<TestEntity>());
+            Assert.NotEqual(committed, await DatabaseId(database.Connection));
+            // and it is usable
+            await database.AddData(new TestEntity {Name = "value"});
+        }
+
+        await instance.Cleanup();
+    }
+
+    // Replacing the database costs as much as a database per test, so it must only happen after a commit
+    [Fact]
+    public async Task DatabaseIsKeptWhenNothingIsCommitted()
+    {
+        ElforynSettings.PoolSize = 1;
+        var instance = InstanceFixture.Create("PooledKept");
+        Func<PgDatabase<TestDbContext>, Task>[] actions =
+        [
+            _ => Task.CompletedTask,
+            _ => _.Transaction!.RollbackAsync(TestContext.Current.CancellationToken),
+            _ => _.Transaction!.DisposeAsync().AsTask(),
+            _ => Server.Execute(_.Connection, "rollback"),
+            _ => Assert.ThrowsAsync<PostgresException>(() => Server.Execute(_.Connection, "select 1/0")),
+            async _ =>
+            {
+                await _.Transaction!.SaveAsync("point", TestContext.Current.CancellationToken);
+                await _.Transaction!.RollbackAsync("point", TestContext.Current.CancellationToken);
+            }
+        ];
+
+        List<uint> ids = [];
+        foreach (var action in actions)
+        {
+            await using var database = await Lease(instance);
+            Assert.Equal(0, await database.Count<TestEntity>());
+            ids.Add(await DatabaseId(database.Connection));
+            await database.AddData(new TestEntity {Name = "value"});
+            await action(database);
+        }
+
+        await using (var database = await Lease(instance))
+        {
+            Assert.Equal(0, await database.Count<TestEntity>());
+            ids.Add(await DatabaseId(database.Connection));
+        }
+
+        Assert.Single(ids.Distinct());
+        await instance.Cleanup();
+    }
+
+    // Until it can be replaced, no test gets the database that has the committed data
+    [Fact]
+    public async Task FailedReplaceIsTriedAgain()
+    {
+        ElforynSettings.PoolSize = 1;
+        var instance = InstanceFixture.Create("PooledReplace");
+        var name = $"{InstanceFixture.TemplateName("PooledReplace")}_pooled1";
+
+        await using (var database = await Lease(instance))
+        {
+            await database.AddData(new TestEntity {Name = "value"});
+            await database.Transaction!.CommitAsync(TestContext.Current.CancellationToken);
+        }
+
+        // A template can not be dropped
+        await Server.Execute($"alter database {name} is_template true");
+        try
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                await Assert.ThrowsAsync<PostgresException>(() => Lease(instance));
+            }
+        }
+        finally
+        {
+            await Server.Execute($"alter database {name} is_template false");
+        }
+
+        await using (var database = await Lease(instance))
+        {
+            Assert.Equal(0, await database.Count<TestEntity>());
+        }
+
+        await instance.Cleanup();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CanReadAfterTransaction(bool commit)
+    {
+        ElforynSettings.PoolSize = 1;
+        var instance = InstanceFixture.Create("PooledRead");
+
+        await using (var database = await Lease(instance))
+        {
+            await database.AddData(new TestEntity {Name = "value"});
+            await using var before = database.NewDbContext();
+            var expected = 0;
+            if (commit)
+            {
+                await database.Transaction!.CommitAsync(TestContext.Current.CancellationToken);
+                expected = 1;
+            }
+            else
+            {
+                await database.Transaction!.RollbackAsync(TestContext.Current.CancellationToken);
+            }
+
+            // The contexts from before the transaction ended
+            foreach (var context in (TestDbContext[]) [database.Context, database.NoTrackingContext, before])
+            {
+                Assert.Equal(expected, await context.TestEntities.CountAsync(TestContext.Current.CancellationToken));
+                // ReSharper disable once MethodHasAsyncOverload
+                Assert.Equal(expected, context.TestEntities.Count());
+            }
+
+            await using (var context = database.NewDbContext())
+            {
+                Assert.Equal(expected, await context.TestEntities.CountAsync(TestContext.Current.CancellationToken));
+                context.Add(new TestEntity {Name = "another"});
+                var exception = await Assert.ThrowsAsync<DbUpdateException>(
+                    () => context.SaveChangesAsync(TestContext.Current.CancellationToken));
+                Assert.Equal("25006", Assert.IsType<PostgresException>(exception.InnerException).SqlState);
+            }
+
+            await using var scope = database.CreateAsyncScope();
+            var scoped = scope.ServiceProvider.GetRequiredService<TestDbContext>();
+            Assert.Equal(expected, await scoped.TestEntities.CountAsync(TestContext.Current.CancellationToken));
+        }
+
+        await instance.Cleanup();
+    }
+
+    // So a database that is never returned to the pool fails the test, rather than hangs it
+    static Task<PgDatabase<TestDbContext>> Lease(PgInstance<TestDbContext> instance) =>
+        instance.BuildPooled().WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+    // Differs once the database has been dropped and created again
+    static async Task<uint> DatabaseId(NpgsqlConnection connection)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "select oid from pg_database where datname = current_database()";
+        return (uint) (await command.ExecuteScalarAsync())!;
+    }
+
     static async Task AssertReadOnly(NpgsqlConnection connection)
     {
         var exception = await Assert.ThrowsAsync<PostgresException>(

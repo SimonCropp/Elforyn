@@ -648,6 +648,8 @@ Mark test methods with `[PooledDb]` to lease a database from a fixed pool instea
 
 Pool size is `ElforynSettings.PoolSize`, configurable via the `Elforyn_PoolSize` environment variable and defaulting to `Environment.ProcessorCount`. It bounds how many pooled tests run concurrently, since a database is leased to one test at a time. Set it to `1` to serialise pooled tests onto a single database.
 
+If a test commits, the database is created again from the template before another test leases it, so the next test does not see what was committed. That costs as much as a database per test. After a test has committed or rolled back it can still read, but not write.
+
 Not suited to every test:
 
  * Tests that need their changes committed, or that read or write through a second connection. Another connection can not see what the test has written, and is read-only.

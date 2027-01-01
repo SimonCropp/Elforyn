@@ -27,7 +27,7 @@ public partial class PgDatabase<TDbContext> :
     public IServiceScope CreateScope()
     {
         // What a test writes in a transaction can only be seen through the connection that has the transaction
-        if (Transaction is not null)
+        if (HasActiveTransaction)
         {
             return new ServiceScope(NewDbContext(), Connection, ownsConnection: false);
         }
